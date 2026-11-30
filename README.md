@@ -97,6 +97,22 @@ work:
 
 ![The sizes table for one block: every matrix product with its shapes, parameters and multiply-adds, above the token-by-token view](docs/media/all-tokens.png)
 
+Below it, **attention up close** draws one head as the two matrix products it
+is. Each output square sits where its row of the left matrix meets its column
+of the top matrix:
+
+- **S = Q · Kᵀ ÷ √64.** Each token's query is a row of Q on the left. Each
+  token's key, turned on its side, is a column of Kᵀ on top.
+- **P = softmax(S)**, row by row, with the future masked.
+- **O = P · V.** Each row of shares meets each column of V on top.
+
+Point at any square and the row and column that made it light up. A strip
+underneath shows the dot product number by number: the two vectors, their
+products, and the sum. Replay generation and the cached keys and values turn
+blue here too.
+
+![Attention up close: Q on the left and Kᵀ on top give the scores S; softmax gives the shares P; P and V on top give the head's output O, with one dot product laid out underneath](docs/media/attention-up-close.png)
+
 ### 4. On a GPU: standard attention against FlashAttention
 
 ![FlashAttention on a simulated A100: tiles of Q, K and V move from off-chip memory into one SM's SRAM, the kernel's current line is lit, and the running max and sum are written out](docs/media/flash-attention.gif)
@@ -106,7 +122,10 @@ head's real numbers. The view has three parts:
 - on the left, the GPU's large, slow off-chip memory (HBM);
 - on the right, its streaming multiprocessors (SMs), one thread block per tile
   of queries;
-- the small, fast on-chip memory (SRAM) of the SM you follow.
+- the small, fast on-chip memory (SRAM) of the SM you follow, drawn as the
+  same two products on one tile: q with kᵀ on top makes S, and P with v on top
+  makes the accumulator. Point at a square to light up the row and column that
+  made it.
 
 You can step through it:
 

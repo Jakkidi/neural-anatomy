@@ -119,14 +119,14 @@ export class GpuView {
     this.inks = inksOf(this.canvas);
     this.hits = [];
     const pad = 14;
-    const hbmW = Math.round(Math.min(380, Math.max(230, w * 0.3)));
+    const hbmW = Math.round(Math.min(340, Math.max(220, w * 0.25)));
     const busW = 66;
     const hbm = { x: pad, y: pad, w: hbmW, h: h - 2 * pad };
     const right = { x: pad + hbmW + busW, y: pad, w: w - pad * 2 - hbmW - busW, h: h - 2 * pad };
     const places = this.#drawHbm(c, hbm);
     const cards = this.#drawSms(c, right);
     const lower = { x: right.x, y: cards.bottom + 22, w: right.w, h: right.y + right.h - cards.bottom - 22 };
-    const mapSize = Math.max(90, Math.min(170, lower.h - 30, lower.w * 0.24));
+    const mapSize = Math.max(80, Math.min(150, lower.h - 60, lower.w * 0.18));
     this.#drawWorkMap(c, { x: lower.x, y: lower.y, size: mapSize });
     const sram = { x: lower.x + mapSize + 26, y: lower.y, w: lower.w - mapSize - 26, h: lower.h };
     const targets = this.#drawSram(c, sram);
@@ -406,52 +406,106 @@ export class GpuView {
     this.#label(c, `SM ${selected} · on-chip SRAM`, box.x, box.y - 4, { size: 11, fill: K.blue });
     const kb = sim.bytes / 1024;
     this.#label(c, `uses ${kb < 10 ? kb.toFixed(1) : Math.round(kb)} of ${Math.round(device.sram / 1024)} KB · fast, tiny`, box.x + box.w - 6, box.y + box.h - 6, { size: 10, weight: "400", fill: K.muted, align: "right" });
-    const inner = { x: box.x, y: box.y + 22, w: box.w - 10, h: box.h - 30 };
+    const inner = { x: box.x, y: box.y + 10, w: box.w - 10, h: box.h - 26 };
     const targets = {};
-    const R = Math.max(...[...sim.buffers.a, ...sim.buffers.b].map((b) => b.rows));
-    const rowGap = 34;
-    const cellH = Math.max(2, Math.min(22, (inner.h - rowGap - 24) / 2 / Math.max(1, R)));
-    const drawRow = (list, y) => {
-      if (!list.length) return;
-      // widths: heat maps share what is left after grids and vectors
-      const gridCols = list.filter((b) => b.kind === "grid").reduce((s, b) => s + b.cols, 0);
-      const vecs = list.filter((b) => b.kind === "vec").length;
-      const heats = list.filter((b) => b.kind === "heat").length;
-      const gaps = (list.length - 1) * 16;
-      const vecW = cellH >= 14 ? 46 : 26;
-      const cellW = gridCols ? Math.max(2, Math.min(46, Math.max(cellH, 30), (inner.w - gaps - vecs * vecW - heats * 70) / gridCols)) : 0;
-      const heatW = heats ? Math.max(36, Math.min(150, (inner.w - gaps - vecs * vecW - gridCols * cellW) / heats)) : 0;
-      let x = inner.x;
-      for (const b of list) {
-        const wdt = b.kind === "heat" ? heatW : b.kind === "vec" ? vecW : b.cols * cellW;
-        c.font = `600 10px ${K.mono}`;
-        const room = b.kind === "heat" ? wdt : Math.max(wdt, c.measureText(b.label).width + 4);
-        b.shown = this.#fit(c, b.label, room + 8);
-        const hgt = b.rows * cellH;
-        const isFresh = sim.fresh.has(b.id);
-        this.#label(c, b.shown, x, y - 6, { size: 10, fill: isFresh ? K.accent : K.text, weight: isFresh ? "600" : "400" });
-        c.fillStyle = K.card;
-        c.fillRect(x, y, wdt, hgt);
-        if (b.data) {
-          if (b.kind === "heat") this.#heat(c, b.data, b.rows, b.cols, this.levels[b.matrix] ?? level(b.data), x, y, wdt, hgt, null);
-          else this.#cells(c, b, x, y, b.kind === "vec" ? wdt : cellW, cellH);
+    this.sram = {};
+    const by = {};
+    for (const b of [...sim.buffers.a, ...sim.buffers.b]) by[b.id] = b;
+    const out = by.acc ?? by.O;
+    // the two products, each drawn with its output where its left row meets its top column:
+    //   q (R×d) × kᵀ (d×C) = S (R×C)          P (R×C) × v (C×d) = acc (R×d)
+    const first = by.q && by.k && by.S ? { left: by.q, top: by.k, mid: by.S } : null;
+    const second = by.P && by.v && out ? { left: by.P, top: by.v, mid: out } : null;
+    const loose = [...sim.buffers.a, ...sim.buffers.b].filter((b) => ![first?.left, first?.top, first?.mid, second?.left, second?.top, second?.mid].includes(b));
+    const R = Math.max(1, (by.q ?? by.S ?? by.P ?? out)?.rows ?? 1);
+    const C = Math.max(1, by.S?.cols ?? by.P?.cols ?? R, by.k?.rows ?? 0, by.v?.rows ?? 0);
+    const vecW = 46;
+    const titles = 16;
+    // sizes: cs per token, dW for the head's d numbers
+    let dW = Math.min(72, inner.h * 0.3);
+    const products = (first ? 1 : 0) + (second ? 1 : 0);
+    const looseW = loose.reduce((sum, b) => sum + (b.kind === "vec" ? vecW : 0), 0) + loose.length * 14;
+    const looseGridCols = loose.filter((b) => b.kind === "grid").reduce((sum, b) => sum + b.cols, 0);
+    const across = products * (dW + 14) + (first && second ? 50 : 0);
+    let cs = Math.min(30,
+      (inner.w - across - looseW) / Math.max(1, products * C + looseGridCols),
+      (inner.h - 2 * titles - 26 - Math.max(dW, 0)) / R,
+      (inner.h - 2 * titles - 26) / (R + (products ? C : 0)));
+    cs = Math.max(1.5, cs);
+    dW = Math.max(24, Math.min(dW, inner.h - 2 * titles - 26 - R * cs));
+    const band = products ? Math.max(dW, C * cs) : 0;
+    const rowY = inner.y + titles + band + (products ? titles + 10 : 0);
+
+    const draw = (b, x, y, w, h, { transpose = false, title } = {}) => {
+      const fresh = sim.fresh.has(b.id);
+      c.font = `600 10px ${K.mono}`;
+      this.#label(c, this.#fit(c, title ?? b.label, w + 12), x, y - 5, { size: 10, fill: fresh ? K.accent : K.text, weight: fresh ? "600" : "400" });
+      c.fillStyle = K.card;
+      c.fillRect(x, y, w, h);
+      let cellW = 0, cellH = 0;
+      if (b.data) {
+        if (b.kind === "heat") {
+          if (transpose) {
+            const tdata = new Float64Array(b.rows * b.cols);
+            for (let r = 0; r < b.rows; r++) for (let k = 0; k < b.cols; k++) tdata[k * b.rows + r] = b.data[r * b.cols + k];
+            this.#heat(c, tdata, b.cols, b.rows, this.levels[b.matrix] ?? level(b.data), x, y, w, h, null);
+            cellW = w / b.rows; cellH = h / b.cols;
+          } else {
+            this.#heat(c, b.data, b.rows, b.cols, this.levels[b.matrix] ?? level(b.data), x, y, w, h, null);
+            cellW = w / b.cols; cellH = h / b.rows;
+          }
         } else {
-          c.font = `10px ${K.mono}`;
-          c.fillStyle = K.muted;
-          c.textAlign = "center";
-          c.fillText("empty", x + wdt / 2, y + hgt / 2 + 3);
+          cellW = b.kind === "vec" ? w : w / b.cols;
+          cellH = h / b.rows;
+          this.#cells(c, b, x, y, cellW, cellH);
         }
-        c.strokeStyle = isFresh ? K.accent : K.lo;
-        c.lineWidth = isFresh ? 2 : 1;
-        c.strokeRect(x + 0.5, y + 0.5, wdt - 1, hgt - 1);
-        targets[b.id] = { x, y, w: wdt, h: hgt };
-        if (b.data) this.hits.push({ x, y, w: wdt, h: hgt, kind: "buf", buffer: b, cellW: b.kind === "vec" ? wdt : b.kind === "grid" ? cellW : wdt / b.cols, cellH });
-        x += room + 16;
+      } else {
+        c.font = `10px ${K.mono}`;
+        c.fillStyle = K.muted;
+        c.textAlign = "center";
+        c.fillText("empty", x + w / 2, y + h / 2 + 3);
       }
+      c.strokeStyle = fresh ? K.accent : K.lo;
+      c.lineWidth = fresh ? 2 : 1;
+      c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      targets[b.id] = { x, y, w, h };
+      this.sram[b.id] = { x, y, w, h, cellW, cellH, transpose, buffer: b };
+      if (b.data) this.hits.push({ x, y, w, h, kind: "buf", buffer: b, cellW, cellH, transpose });
     };
-    drawRow(sim.buffers.a, inner.y + 6);
-    const aH = Math.max(...sim.buffers.a.map((b) => b.rows), 0) * cellH;
-    drawRow(sim.buffers.b, inner.y + 6 + (sim.buffers.a.length ? aH + rowGap : 0));
+
+    let x = inner.x;
+    const product = (p, topTitle, after) => {
+      const lw = p.left.kind === "heat" ? dW : p.left.cols * cs;
+      const midW = p.mid.kind === "heat" ? dW : p.mid.cols * cs;
+      const h = p.left.rows * cs;
+      draw(p.left, x, rowY, lw, h);
+      const mx = x + lw + 14;
+      // the top operand stands over the output, its columns over the output's columns
+      if (p.top.id === "k") draw(p.top, mx, rowY - titles - 10 - dW, midW, dW, { transpose: true, title: `kᵀ · K tile ${sim.notes.j ?? ""}`.trim() });
+      else draw(p.top, mx, rowY - titles - 10 - p.top.rows * cs, midW, p.top.rows * cs, { title: topTitle });
+      draw(p.mid, mx, rowY, midW, h);
+      x = mx + midW + after;
+    };
+    if (first) product(first, null, second ? 14 : 16);
+    if (first && second) {
+      // S becomes P: the online softmax
+      const y = rowY + (R * cs) / 2;
+      c.strokeStyle = K.accent;
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(x, y); c.lineTo(x + 30, y); c.lineTo(x + 25, y - 4); c.moveTo(x + 30, y); c.lineTo(x + 25, y + 4);
+      c.stroke();
+      this.#label(c, "softmax,", x - 2, y + 16, { size: 9.5, weight: "400", fill: K.muted });
+      this.#label(c, "online", x - 2, y + 28, { size: 9.5, weight: "400", fill: K.muted });
+      x += 40;
+    }
+    if (second) product(second, `v · V tile ${sim.notes.j ?? ""}`.trim(), 16);
+    // what is left: the running max and sum, or the standard kernels' whole rows
+    for (const b of loose) {
+      const w = b.kind === "vec" ? vecW : b.kind === "heat" ? dW : b.cols * cs;
+      draw(b, x, rowY, w, b.rows * cs);
+      x += Math.max(w, 30) + 14;
+    }
     return targets;
   }
 
@@ -471,9 +525,9 @@ export class GpuView {
         c.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},${Math.pow(Math.min(1, Math.abs(v) / lv), GAMMA).toFixed(3)})`;
         c.fillRect(px, py, cw, ch);
       }
-      if (ch >= 13 && cw >= 30) {
+      if (ch >= 13 && cw >= 26) {
         const strong = Number.isFinite(v) && Math.pow(Math.min(1, Math.abs(v) / lv), GAMMA) > 0.55;
-        c.font = `${Math.min(11, ch * 0.62, cw / 4)}px ${K.mono}`;
+        c.font = `${Math.min(11, ch * 0.62, cw / 3.4)}px ${K.mono}`;
         c.fillStyle = strong ? K.card : K.strong;
         c.textAlign = "center";
         c.textBaseline = "middle";
@@ -556,6 +610,9 @@ export class GpuView {
     const K = this.colors, h = this.hover;
     c.strokeStyle = K.accent;
     c.lineWidth = 1.5;
+    for (const o of h.operands ?? []) c.strokeRect(o.x - 0.5, o.y - 0.5, Math.max(3, o.w) + 1, Math.max(3, o.h) + 1);
+    c.strokeStyle = K.strong;
+    c.lineWidth = 2;
     if (h.cell) c.strokeRect(h.cell.x + 0.5, h.cell.y + 0.5, Math.max(3, h.cell.w), Math.max(3, h.cell.h));
   }
 
@@ -588,8 +645,8 @@ export class GpuView {
     if (hit.kind === "buf") {
       const b = hit.buffer;
       const cols = b.kind === "vec" ? 1 : b.cols;
-      const r = Math.min(b.rows - 1, Math.floor((y - hit.y) / hit.cellH));
-      const col = Math.min(cols - 1, Math.floor((x - hit.x) / hit.cellW));
+      const r = hit.transpose ? Math.min(b.rows - 1, Math.floor((x - hit.x) / hit.cellW)) : Math.min(b.rows - 1, Math.floor((y - hit.y) / hit.cellH));
+      const col = hit.transpose ? Math.min(cols - 1, Math.floor((y - hit.y) / hit.cellH)) : Math.min(cols - 1, Math.floor((x - hit.x) / hit.cellW));
       const v = b.data[r * cols + col];
       const row = (b.rowStart ?? 0) + r;
       let what = `${b.label}, ${who(row)}`;
@@ -597,7 +654,25 @@ export class GpuView {
       else if (b.kind === "heat") what += `, number ${col}`;
       let extra = "";
       if (b.kind === "vec" && b.old) extra = ` (was ${fmt(b.old[r])})`;
-      return { text: `${what}: ${v === -Infinity ? "−∞ (masked)" : signed(v, 5)}${extra}`, cell: { x: hit.x + col * hit.cellW, y: hit.y + r * hit.cellH, w: hit.cellW, h: hit.cellH } };
+      const cell = hit.transpose
+        ? { x: hit.x + r * hit.cellW, y: hit.y + col * hit.cellH, w: hit.cellW, h: hit.cellH }
+        : { x: hit.x + col * hit.cellW, y: hit.y + r * hit.cellH, w: hit.cellW, h: hit.cellH };
+      // the row and the column whose dot product this cell is
+      const box = this.sram ?? {};
+      const rowOf = (id, i) => box[id] && !box[id].transpose ? { x: box[id].x, y: box[id].y + i * box[id].cellH, w: box[id].w, h: box[id].cellH } : null;
+      const colOf = (id, j) => box[id] ? (box[id].transpose ? { x: box[id].x + j * box[id].cellW, y: box[id].y, w: box[id].cellW, h: box[id].h } : { x: box[id].x + j * box[id].cellW, y: box[id].y, w: box[id].cellW, h: box[id].h }) : null;
+      let operands = [], how = "";
+      if (b.id === "S" && box.q && box.k) {
+        operands = [rowOf("q", r), colOf("k", col)];
+        how = ` = row ${r} of q · column ${col} of kᵀ, ÷ √${this.state.head.s}`;
+      } else if ((b.id === "acc" || b.id === "O") && box.P && box.v) {
+        operands = [rowOf("P", r), colOf("v", col)];
+        how = b.id === "acc" ? ` = earlier acc × the rescale, + row ${r} of P · column ${col} of v` : ` = acc ÷ l for this row`;
+      } else if (b.id === "P" && box.S) {
+        operands = [rowOf("S", r)];
+        how = " = exp(S − m) for this row";
+      }
+      return { text: `${what}: ${v === -Infinity ? "−∞ (masked)" : signed(v, 5)}${extra}${how}`, cell, operands: operands.filter(Boolean) };
     }
     return { text: "" };
   }

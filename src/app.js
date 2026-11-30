@@ -506,7 +506,6 @@ function boot() {
     drawModelPanel();
   });
   $("model-toggle").addEventListener("click", () => { app.state.modelOpen = !app.state.modelOpen; drawModelPanel(); });
-  if (native) $("foot-where").textContent = "Runs entirely on this computer: the engine is the Rust program that opened this window.";
   $("weights-file").addEventListener("change", (event) => { const file = event.target.files[0]; if (file) load({ kind: "file", file }); event.target.value = ""; });
   $("run-button").addEventListener("click", run);
   $("prompt-input").addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); run(); } });

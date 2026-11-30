@@ -7,6 +7,7 @@ import { buildOp, stepsOf } from "./ops.js";
 import { MatmulView } from "./view.js";
 import { buildSequence, costModel } from "./sequence.js";
 import { SequenceView } from "./sequence-view.js";
+import { AttentionView } from "./attention-view.js";
 import { createGpuPanel } from "./gpu/panel.js";
 import { blockDims, opDims } from "./dims.js";
 
@@ -66,6 +67,12 @@ export function createBench(app, { onBack = () => {} } = {}) {
       <p class="na-bench-busy" data-ref="busy" hidden>Working it out from the weights…</p>
     </div>
     <p class="na-bench-readout" data-ref="readout"></p>
+    <section class="na-bench-attn" data-ref="attnWrap" hidden>
+      <h3 class="na-bench-attn-title" data-ref="attnTitle"></h3>
+      <p class="na-bench-attn-say" data-ref="attnSay"></p>
+      <canvas class="na-bench-canvas na-bench-attn-canvas" data-ref="attn" aria-label="One attention head as two matrix products: Q times K transposed gives the scores, softmax gives the shares, the shares times V give the head's output."></canvas>
+      <p class="na-bench-readout" data-ref="attnReadout"></p>
+    </section>
     <div class="na-bench-dot" data-ref="dot"></div>
     <div class="na-bench-cost" data-ref="cost" hidden></div>
     <p class="na-bench-check" data-ref="check"></p>`;
@@ -82,6 +89,11 @@ export function createBench(app, { onBack = () => {} } = {}) {
   const seqView = new SequenceView(ref("seq"), {
     onHover: (text) => { ref("readout").textContent = text; },
     onPick: ({ row, stage, col }) => pick(row, stage, col),
+  });
+
+  const attnView = new AttentionView(ref("attn"), {
+    onHover: (text) => { ref("attnReadout").textContent = text; },
+    onPick: ({ row, col, step }) => pickStep(row, step, col),
   });
 
   const view = new MatmulView(ref("canvas"), app, {
@@ -227,6 +239,7 @@ export function createBench(app, { onBack = () => {} } = {}) {
     ref("tools").hidden = sequence;
     ref("dot").hidden = sequence;
     ref("cost").hidden = !sequence;
+    ref("attnWrap").hidden = !sequence || app.state.spec.units[current.unit]?.kind !== "block";
     ref("legend").hidden = !sequence;
     ref("player").hidden = !sequence || run === "all";
     ref("legend").querySelector("[data-legend=cache]").hidden = run !== "cache";
@@ -246,6 +259,15 @@ export function createBench(app, { onBack = () => {} } = {}) {
       ref("seq").style.height = `${SequenceView.heightFor(seq.T)}px`;
       const fresh = seqView.seq?.unitIndex !== seq.unitIndex || seqView.seq?.T !== seq.T;
       seqView.set(seq);
+      if (seq.unit.kind === "block") {
+        attnView.position = app.state.position;
+        ref("attn").style.height = `${AttentionView.heightFor(seq.T, ref("attnWrap").clientWidth || 900)}px`;
+        attnView.mode = run;
+        attnView.t = run === "all" ? seq.T : seqView.t;
+        attnView.set(seq);
+        ref("attnTitle").textContent = `Head ${seq.head} up close: what multiplies what`;
+        ref("attnSay").innerHTML = `Two matrix products. In the first, each row of <b>Q</b> (one token's query, what it is looking for) meets each column of <b>Kᵀ</b> (one token's key, turned on its side): their ${seq.s} numbers are multiplied pair by pair and added, then divided by √${seq.s}. That is one square of <b>S</b>, the score of one token for another. Softmax turns each row of S into shares, <b>P</b>, with the future masked out. In the second product, each row of P meets each column of <b>V</b>: the shares weight every earlier token's value, giving the head's output <b>O</b>. Point at any square to see the row and column that made it, and the dot product in the strip below; click it to open it on the bench.`;
+      }
       ref("slider").max = String(seq.T);
       if (fresh && run !== "all") seqView.t = Math.min(seqView.t, seq.T);
       describeRun();
@@ -266,6 +288,7 @@ export function createBench(app, { onBack = () => {} } = {}) {
     if (!seq) return;
     const wasGenerating = seqView.mode !== "all";
     seqView.setMode(run, run === "all" ? seq.T : wasGenerating ? seqView.t : 1);
+    attnView.setMode(run, seqView.t);
     describeRun();
     if (run !== "all" && !wasGenerating && seq.T > 1) togglePlay();
   }
@@ -274,6 +297,7 @@ export function createBench(app, { onBack = () => {} } = {}) {
     if (!seq || run === "all") return;
     t = Math.max(1, Math.min(seq.T, t));
     seqView.setMode(run, t);
+    attnView.setMode(run, t);
     describeRun();
   }
 
@@ -372,6 +396,16 @@ export function createBench(app, { onBack = () => {} } = {}) {
     </svg>`;
   }
 
+  /** From the close-up to one token's arithmetic at a given step. */
+  function pickStep(row, step, column) {
+    stopPlay();
+    mode = "token";
+    current.step = step;
+    opening++;
+    if (row !== app.state.position) app.setPosition(row);
+    open(current.unit, step, { head: current.head, column });
+  }
+
   /** From the sequence to one token's arithmetic: the row is the token to follow. */
   function pick(row, stage, col) {
     stopPlay();
@@ -390,11 +424,11 @@ export function createBench(app, { onBack = () => {} } = {}) {
     get unit() { return current.unit; },
     refresh() {
       if (root.hidden || current.unit < 0) return;
-      if (mode === "sequence") seqView.position = app.state.position;
+      if (mode === "sequence") { seqView.position = app.state.position; attnView.position = app.state.position; }
       open(current.unit, current.step, { head: current.head, column: view.selected });
     },
     close() { root.hidden = true; opening++; stopPlay(); gpu.close(); },
-    redraw() { if (mode === "gpu") gpu.redraw(); else if (mode === "sequence") seqView.draw(); else view.draw(); },
+    redraw() { if (mode === "gpu") gpu.redraw(); else if (mode === "sequence") { seqView.draw(); attnView.draw(); } else view.draw(); },
     get isOpen() { return !root.hidden; },
   };
 }

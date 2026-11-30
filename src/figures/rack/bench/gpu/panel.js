@@ -141,8 +141,16 @@ export function createGpuPanel(app, cache) {
       case "load": say = `It copies key and value tile ${e.j} (tokens ${keys(e.j)}) from off-chip memory into on-chip memory.`; break;
       case "s": say = `Tensor cores multiply the query tile by the key tile: ${n.R} × ${n.C} scores, each a ${head.s}-long dot product, divided by √${head.s}. This little block is all of the score matrix that ever exists, and it never leaves the chip.`; break;
       case "mask": say = `This is the tile on the diagonal, so scores of keys that come after their query are set to −∞: after exp they become 0. Tiles wholly above the diagonal are never even loaded.`; break;
-      case "max": say = `Row ${tok}: the largest score seen so far was ${f(n.mOld[r])}; this tile's largest is ${f(n.rowMax[r])}, so the running max m becomes ${f(n.m[r])}.`; break;
-      case "p": say = `P = exp(S − m). Row ${tok}: the earlier sum was made with the old max, so it is first scaled by e^(${f(n.mOld[r])} − ${f(n.m[r])}) = ${f(n.factor[r], 4)}, then this tile's ${f(n.rowSum[r])} is added: l = ${f(n.lOld[r])} × ${f(n.factor[r], 4)} + ${f(n.rowSum[r])} = ${f(n.l[r])}.`; break;
+      case "max": say = n.mOld[r] === -Infinity
+        ? `Row ${tok}: this is the first key tile, so nothing has been seen yet; the running max m starts at this tile's largest score, ${f(n.m[r])}.`
+        : `Row ${tok}: the largest score seen so far was ${f(n.mOld[r])}; this tile's largest is ${f(n.rowMax[r])}, so the running max m ${n.m[r] > n.mOld[r] ? "goes up" : "stays"} at ${f(n.m[r])}.`; break;
+      case "p": {
+        const p = (v) => (v < 0 ? `(${f(v)})` : f(v));
+        say = n.mOld[r] === -Infinity
+          ? `P = exp(S − m). Row ${tok}: the first tile, so the running sum is just this tile's: l = ${f(n.l[r])}.`
+          : `P = exp(S − m). Row ${tok}: the earlier sum was made with the old max, so it is first scaled by e^(${p(n.mOld[r])} − ${p(n.m[r])}) = ${f(n.factor[r], 4)}, then this tile's ${f(n.rowSum[r])} is added: l = ${f(n.lOld[r])} × ${f(n.factor[r], 4)} + ${f(n.rowSum[r])} = ${f(n.l[r])}.`;
+        break;
+      }
       case "o": say = `The accumulator is scaled by the same ${f(n.factor[r], 4)} and P · v is added: ${n.C} value rows, weighted by this tile's P. Nothing is divided yet; that waits until every key has been seen.`; break;
       case "write": say = `All key tiles done. Dividing the accumulator by l = ${f(n.l[r])} gives the attention output for these rows, and it is written to off-chip memory, once.`; break;
       case "k1": say = `Kernel 1: block ${selected} multiplies its query tile by key tile ${e.j} and writes the ${n.R} × ${Math.min(head.T, (e.j + 1) * tile) - e.j * tile} scores to off-chip memory, even tiles in the future that the mask will throw away.`; break;

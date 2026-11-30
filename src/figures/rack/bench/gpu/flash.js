@@ -180,7 +180,7 @@ export function simulate(p, head, i, tick) {
     buffers.b.push({ id: "m", label: "m", kind: "vec", rows: R, data: started ? m : null, rowStart: r0, old: mOld });
     buffers.b.push({ id: "l", label: "l", kind: "vec", rows: R, data: started ? l : null, rowStart: r0, old: lOld });
     buffers.a.push(O
-      ? { id: "O", label: "O tile = acc / l", kind: "heat", rows: R, cols: d, data: O, rowStart: r0 }
+      ? { id: "O", label: "O = acc / l", kind: "heat", rows: R, cols: d, data: O, rowStart: r0 }
       : { id: "acc", label: "acc", kind: "heat", rows: R, cols: d, data: started ? acc : null, rowStart: r0 });
     const changed = { init: ["q", "m", "l", "acc"], load: ["k", "v"], s: ["S"], mask: ["S"], max: ["m"], p: ["P", "l"], o: ["acc"], write: ["O"] }[phase] ?? [];
     if (now.phase !== "done") changed.forEach((id) => fresh.add(id));
